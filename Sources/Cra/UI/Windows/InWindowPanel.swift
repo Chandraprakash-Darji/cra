@@ -94,7 +94,9 @@ class InWindowPanel: NSPanel {
 
     private func setShown(_ on: Bool) {
         guard let h = host, let window = hostWindow else { return }
-        if !on, shown, ownsResponder(window.firstResponder) {
+        let hadKeys = shown && ownsResponder(window.firstResponder)
+        shown = on
+        if !on, hadKeys {
             // The keys go back where they were, as when the panel left the screen with them.
             let back = returnResponder.flatMap { r -> NSResponder? in
                 guard let v = r as? NSView else { return r }
@@ -102,7 +104,6 @@ class InWindowPanel: NSPanel {
             }
             window.makeFirstResponder(back)
         }
-        shown = on
         h.isHidden = !on
         (window as? InWindowPanelHosting)?.inWindowPanels.syncKeys()
     }
@@ -360,6 +361,9 @@ extension NSView {
 
     var isEmpty: Bool { panels.count == 0 }
 
+    /// The harness's stand-in for NSApp.currentEvent, which a test can't set.
+    static var debugCurrentEvent: NSEvent?
+
     /// Whether the window draws its overlays in itself now (CraWindow: not while a Peek, a window, is over it).
     var drawsOverlays: () -> Bool = { true }
 
@@ -389,6 +393,21 @@ extension NSView {
         guard !isEmpty else { return }
         if let panel = (window.firstResponder as? NSView)?.inWindowPanel, !panel.ownsResponder(before) { panel.keysCame(from: before) }
         syncKeys()
+    }
+
+    /// makeFirstResponder, before it: whether an overlay drawn here keeps the keys from `responder`, a view of the window
+    /// outside it. A panel with the keys kept them while the browser window's own first responder changed under it (a
+    /// page focusing itself as it loads, the page a closing bar focuses): that view becomes where the keys go back to when
+    /// the overlay goes. Only a press outside it takes them, as a click on the browser window took them from the panel.
+    func keepsKeys(from responder: NSResponder?) -> Bool {
+        guard !isEmpty, let view = responder as? NSView, view.window === window,
+              let panel = panels.allObjects.first(where: { $0.hosted && $0.isVisible && $0.ownsResponder(window.firstResponder) }),
+              !panel.ownsResponder(view) else { return false }
+        if let e = Self.debugCurrentEvent ?? NSApp.currentEvent, [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(e.type), e.window === window, !panel.owns(e) {
+            return false
+        }
+        panel.keysCame(from: view)
+        return true
     }
 
     /// Tells each overlay drawn here that it took or lost the keys, as its own window told its delegate when it was key.

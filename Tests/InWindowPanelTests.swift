@@ -22,6 +22,7 @@ enum InWindowPanelTests {
         }
 
         override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+            if inWindowPanels.keepsKeys(from: responder) { return true }
             let before = firstResponder
             let made = super.makeFirstResponder(responder)
             inWindowPanels.firstResponderChanged(from: before)
@@ -183,13 +184,23 @@ enum InWindowPanelTests {
         w.key = true
         w.inWindowPanels.syncKeys()
         expect(panel.isKeyWindow && counter.became == 2, "and gives them back")
-        _ = w.makeFirstResponder(page)
-        expect(!panel.isKeyWindow && counter.resigned == 2, "a click on the page takes the keys: its delegate hears it lost them")
+        let other = PageView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+        w.contentView?.addSubview(other)
+        _ = w.makeFirstResponder(other)
+        expect(panel.isKeyWindow && w.firstResponder !== other && counter.resigned == 1,
+               "a view of the window asking for the keys by itself (a page focusing as it loads) doesn't take them from it")
+        panel.orderOut(nil)
+        expect(w.firstResponder === other && counter.resigned == 2, "going, it gives them to the view that asked meanwhile")
+        panel.makeKeyAndOrderFront(nil)
+        _ = panel.makeFirstResponder(panel.field)
+        expect(panel.isKeyWindow && counter.became == 3, "back with the keys")
+        clickOnPage(w) { _ = w.makeFirstResponder(page) }
+        expect(!panel.isKeyWindow && w.firstResponder === page && counter.resigned == 3, "a click on the page takes them: its delegate hears it")
         _ = w.makeFirstResponder(panel.field)
-        expect(panel.isKeyWindow && counter.became == 3, "a click in its field takes them back")
+        expect(panel.isKeyWindow && counter.became == 4, "a click in its field takes them back")
         panel.orderOut(nil)
         expect(w.firstResponder === page, "going, it gives the keys back to the page")
-        expect(counter.resigned == 3, "and its delegate hears it")
+        expect(counter.resigned == 4, "and its delegate hears it")
         panel.close()
         w.close()
     }
@@ -314,6 +325,16 @@ enum InWindowPanelTests {
         expect((w.childWindows ?? []).isEmpty, "with no child window")
         panel.close()
         w.close()
+    }
+
+    /// Runs `body` while a press on the page at the window's bottom left is the current event, as AppKit's own click does.
+    @MainActor
+    private static func clickOnPage(_ w: NSWindow, _ body: () -> Void) {
+        let press = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 5, y: 5), modifierFlags: [], timestamp: 0,
+                                       windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        InWindowPanelRoster.debugCurrentEvent = press
+        body()
+        InWindowPanelRoster.debugCurrentEvent = nil
     }
 
     private static func CGWindowIsOnScreen(_ w: NSWindow) -> Bool {

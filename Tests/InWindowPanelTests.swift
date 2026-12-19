@@ -29,6 +29,10 @@ enum InWindowPanelTests {
     /// The page: a view that takes the keys.
     final class PageView: NSView {
         override var acceptsFirstResponder: Bool { true }
+        /// Whether it was last told it has the focus (Chrome's page: becomeFirstResponder focuses it, resign blurs it).
+        var focused = false
+        override func becomeFirstResponder() -> Bool { focused = true; return true }
+        override func resignFirstResponder() -> Bool { focused = false; return true }
     }
 
     final class Panel: InWindowPanel {
@@ -226,7 +230,14 @@ enum InWindowPanelTests {
         panel.makeKeyAndOrderFront(nil)
         _ = panel.makeFirstResponder(panel.field)
         expect(panel.isKeyWindow && counter.became == 3, "back with the keys")
+        w.inWindowPanels.isPage = { $0 is PageView }
+        let loaded = PageView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+        w.contentView?.addSubview(loaded)
+        _ = w.makeFirstResponder(loaded)
+        expect(panel.isKeyWindow && loaded.focused,
+               "a page asking for the keys meanwhile (one that loaded) still hears it has the focus, as under the overlay's own window")
         clickOnPage(w) { _ = w.makeFirstResponder(page) }
+        expect(!loaded.focused, "and hears it lost it when the keys go past it, to another view")
         expect(!panel.isKeyWindow && w.firstResponder === page && counter.resigned == 3, "a click on the page takes them: its delegate hears it")
         _ = w.makeFirstResponder(panel.field)
         expect(panel.isKeyWindow && counter.became == 4, "a click in its field takes them back")

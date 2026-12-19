@@ -404,6 +404,13 @@ extension NSView {
     /// Whether the window draws its overlays in itself now (CraWindow: not while a Peek, a window, is over it).
     var drawsOverlays: () -> Bool = { true }
 
+    /// Whether a view is a page's (CraWindow: Chrome's view of a page). A page that asks for the keys while an overlay
+    /// keeps them still hears it has the focus, as it had it in its window under the overlay's own: a page that loaded
+    /// meanwhile and never heard it found nothing for the find bar's words (find-bar-new-page).
+    var isPage: (NSView) -> Bool = { _ in false }
+    /// The page told so, until the keys go to it or past it.
+    private weak var pageToldFocus: NSView?
+
     /// addChildWindow: a panel added is drawn in the window. False: not one of these, or not now; the window adds it as a
     /// child window, its content back in its own window.
     func add(_ child: NSWindow) -> Bool {
@@ -455,6 +462,11 @@ extension NSView {
             DispatchQueue.main.async { [weak self] in self?.syncKeys() }
             return
         }
+        // The page told it has the focus: it has it now, or the keys went past it to a view outside the overlays.
+        if let told = pageToldFocus, window.firstResponder === told || (window.firstResponder as? NSView)?.inWindowPanel == nil {
+            pageToldFocus = nil
+            if window.firstResponder !== told { _ = told.resignFirstResponder() }
+        }
         // From the window itself: back from AppKit's step above, or from nothing; where the keys go back stays.
         if let panel = (window.firstResponder as? NSView)?.inWindowPanel, panel !== beforeIn, before !== window { panel.keysCame(from: before) }
         syncKeys()
@@ -476,6 +488,11 @@ extension NSView {
             return false
         }
         panel.keysCame(from: view)
+        if let view, isPage(view), pageToldFocus !== view {
+            if let told = pageToldFocus { _ = told.resignFirstResponder() }
+            pageToldFocus = view
+            _ = view.becomeFirstResponder()
+        }
         return true
     }
 

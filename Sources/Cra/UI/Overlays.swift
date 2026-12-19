@@ -568,8 +568,10 @@ final class FindBarButton: NSButton {
 
 /// The find bar's own window, just the bar's size, over the page windows. The
 /// page-sized overlay panel can't take key and would swallow every click on the page.
-final class FindBarPanel: NSPanel {
+final class FindBarPanel: InWindowPanel {
     override var canBecomeKey: Bool { true }
+    /// Drawn in the browser window (#1927), the bar draws its own shadow, as it did before it had a panel (FindBarView).
+    override var hostDrawsShadow: Bool { false }
     override var canBecomeMain: Bool { false }
 
     init() {

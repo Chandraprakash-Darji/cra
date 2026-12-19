@@ -330,6 +330,24 @@ extension AppDelegate {
         if let label = dict["toolbarSiteControls"] { CraLog.note(main.shell.toolbarSiteControlsReadout(label)); return true }
         // findBar=<label>[&window=<n>]: that browser window's find bar (debugWindow), else the one in use's.
         if let label = dict["findBar"] { CraLog.note(debugWindow(dict).debugFindBar(label)); return true }
+        // overlaysDrawn=<label> (#1927): "overlays drawn <label>: command=<…> find=<…> folder=<…> windows=<n>", where each
+        // overlay of the window is (drawn: in the browser window, window: a window of its own on screen, hidden), and
+        // how many overlay panels of Cra's are windows on screen.
+        if let label = dict["overlaysDrawn"] {
+            let main = debugWindow(dict)
+            func state(_ p: InWindowPanel?) -> String {
+                guard let p, p.isVisible else { return "hidden" }
+                return p.hosted ? "drawn" : "window"
+            }
+            let folder = FolderPreviewController.shared.preview?.window.flatMap { _ in FolderPreviewController.shared.preview?.inWindowPanel
+                ?? FolderPreviewController.shared.preview?.window as? InWindowPanel }
+            let onScreen = Set((CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [])
+                .compactMap { $0[kCGWindowNumber as String] as? Int })
+            let windows = NSApp.windows.filter { $0 is InWindowPanel && onScreen.contains($0.windowNumber) }.count
+            CraLog.note("overlays drawn \(label): command=\(state(main.commandPanel)) find=\(state(main.findPanel)) "
+                + "folder=\(state(folder)) windows=\(windows)")
+            return true
+        }
         // findBarHit=<label>&dx=<pt>&dy=<pt>[&press=1]: what a click that far from the ✕'s centre (y down) hits in the bar,
         // pressed if press=1. findBarHover=<previous|next|close|none>: that button as the pointer over it shows it.
         if let label = dict["findBarHit"] {

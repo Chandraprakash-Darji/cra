@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 /// Window with Arc's taller title row: the traffic lights sit 24pt from the top.
 /// They are AppKit's, drawn as in Apple's apps: in colour while the window is in use, grey while it isn't (Victor, 7 Dec
 /// 2026, GitHub #1321; Arc mutes them to grey discs until hovered). See WindowLights.
-final class CraWindow: NSWindow, FloatingLightsWindow {
+final class CraWindow: NSWindow, FloatingLightsWindow, InWindowPanelHosting {
     /// While Cra comes forward for a press on Picture in Picture's window (#741), a browser window takes neither the
     /// keyboard nor main, nor do Settings and Little Windows (#1411): the window's overlay has the keyboard, and Cra's
     /// windows stay behind the app in use (PictureInPictureChrome.pressed).
@@ -179,6 +179,13 @@ final class CraWindow: NSWindow, FloatingLightsWindow {
     private var stripPress = TitleStripPress()
 
     override func sendEvent(_ event: NSEvent) {
+        // A press or key of an overlay drawn in the window (#1927) goes to it, as it went to the overlay's own window.
+        if let panel = inWindowPanels.panel(taking: event) {
+            if event.type == .keyDown, panel.takesHostedKey(event) { return }
+            if event.type == .leftMouseDown { _ = stripPress.keeps(.press(takenByStrip: false)) }
+            super.sendEvent(event)
+            return
+        }
         // A press the strip takes keeps its drags and its release from the views under it. AppKit sends a release to the
         // view that had the last press AppKit saw: after a click on the window's top edge, its own title bar, which ran a
         // double click's zoom a second time and the window went straight back (TitleStripPress).
@@ -437,6 +444,46 @@ final class CraWindow: NSWindow, FloatingLightsWindow {
     override func makeKeyAndOrderFront(_ sender: Any?) {
         super.makeKeyAndOrderFront(sender)
         positionTrafficLights()
+    }
+
+    // MARK: Overlays drawn in the window (#1927)
+
+    /// The overlay panels drawn in this window (InWindowPanel), with CRA_FLAGS=sidebar=window.
+    private(set) lazy var inWindowPanels: InWindowPanelRoster = {
+        let roster = InWindowPanelRoster(window: self)
+        // A Peek is still a window over this one: the overlays opened meanwhile are windows too, so the ⌘T bar opened
+        // from it stays over it (#379), and a folder's preview from the sidebar slid out over it isn't under it.
+        roster.drawsOverlays = { [weak self] in (self?.windowController as? MainWindowController)?.peekOver != true }
+        return roster
+    }()
+
+    /// With the sidebar in the window, an overlay panel added here is drawn in the window instead, as Arc's are.
+    override func addChildWindow(_ childWin: NSWindow, ordered place: NSWindow.OrderingMode) {
+        guard FloatingSidebarController.inWindow, inWindowPanels.add(childWin) else {
+            (childWin as? InWindowPanel)?.leaveWindow()
+            return super.addChildWindow(childWin, ordered: place)
+        }
+    }
+
+    override func removeChildWindow(_ childWin: NSWindow) {
+        guard inWindowPanels.remove(childWin) else { return super.removeChildWindow(childWin) }
+    }
+
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let before = firstResponder
+        let made = super.makeFirstResponder(responder)
+        inWindowPanels.firstResponderChanged(from: before)
+        return made
+    }
+
+    override func becomeKey() {
+        super.becomeKey()
+        inWindowPanels.syncKeys()
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        inWindowPanels.syncKeys()
     }
 
     /// Also from the shell's layout while the sidebar is on the right, where the lights go with it.

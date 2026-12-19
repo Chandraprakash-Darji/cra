@@ -448,7 +448,15 @@ extension NSView {
     /// back there when it goes.
     private func firstResponderChanged(from before: NSResponder?, in beforeIn: InWindowPanel?) {
         guard !isEmpty else { return }
-        if let panel = (window.firstResponder as? NSView)?.inWindowPanel, panel !== beforeIn { panel.keysCame(from: before) }
+        // The window itself, as AppKit leaves it between taking a field's editor out and putting it back (a field
+        // restarting its edit): the overlay hears on the next turn, by when its field has the keys again. A panel was its
+        // own first responder then, and still key.
+        if window.firstResponder === window {
+            DispatchQueue.main.async { [weak self] in self?.syncKeys() }
+            return
+        }
+        // From the window itself: back from AppKit's step above, or from nothing; where the keys go back stays.
+        if let panel = (window.firstResponder as? NSView)?.inWindowPanel, panel !== beforeIn, before !== window { panel.keysCame(from: before) }
         syncKeys()
     }
 
@@ -456,11 +464,12 @@ extension NSView {
     /// outside it. A panel with the keys kept them while the browser window's own first responder changed under it (a
     /// page focusing itself as it loads, the page a closing bar focuses): that view becomes where the keys go back to when
     /// the overlay goes. Only a press outside it takes them, as a click on the browser window took them from the panel.
-    /// The window's own letting go of a view (nil, or the window itself: a page released, an edit ended) keeps them as
-    /// well: it never touched the panel's window.
+    /// The window's own letting go of a view (nil: a page released, an edit ended) keeps them as well: it never touched
+    /// the panel's window. The window itself goes through: AppKit asks for it while it takes a field's editor out (a field
+    /// restarting its edit), and refused, it asks again and again.
     func keepsKeys(from responder: NSResponder?) -> Bool {
         let view = responder as? NSView
-        guard !isEmpty, responder == nil || responder === window || view?.window === window,
+        guard !isEmpty, responder == nil || view?.window === window,
               let panel = panels.allObjects.first(where: { $0.hosted && $0.isVisible && $0.ownsResponder(window.firstResponder) }),
               !panel.ownsResponder(view) else { return false }
         if let e = Self.debugCurrentEvent ?? NSApp.currentEvent, [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(e.type), e.window === window, !panel.owns(e) {

@@ -212,13 +212,15 @@ enum InWindowPanelTests {
                "a view of the window asking for the keys by itself (a page focusing as it loads) doesn't take them from it")
         _ = w.makeFirstResponder(nil)
         expect(panel.isKeyWindow && counter.resigned == 1, "nor does the window letting go of its own view (a page released, an edit ended)")
-        _ = w.makeFirstResponder(w)
-        expect(panel.isKeyWindow && counter.resigned == 1, "or making itself first responder")
         _ = w.makeFirstResponder(other)
         _ = panel.makeFirstResponder(nil)
         expect(panel.isKeyWindow && panel.firstResponder === panel.host && counter.resigned == 1,
                "the panel ending its own field's edit keeps the keys, as a panel that was its own first responder")
         _ = panel.makeFirstResponder(panel.field)
+        panel.field.placeholderAttributedString = NSAttributedString(string: "Search")
+        spin()
+        expect(panel.isKeyWindow && (panel.firstResponder as? NSTextView)?.delegate === panel.field && counter.resigned == 1,
+               "its field restarting its edit (a new placeholder: AppKit takes the editor out and puts it back) keeps the keys")
         panel.orderOut(nil)
         expect(w.firstResponder === other && counter.resigned == 2, "going, it gives them to the view that asked meanwhile")
         panel.makeKeyAndOrderFront(nil)

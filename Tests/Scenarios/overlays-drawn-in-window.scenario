@@ -34,6 +34,17 @@ cra://debug?key=t,17,0&target=find
 wait 0.5
 cra://debug?findBarParts=found
 expect-log findBarParts found: count=1/3 .* caret=6\+0$
+# Its parts where they are in its own window: the content is the bar's size, not grown by its host's frame.
+expect-log findBarParts found: count=1/3 arrows=226,252 close=284 placeholder=Find in page\.\.\. border=0 shadow=1
+# One shadow, the bar's own rounded one: drawn in the window, it has no panel shadow.
+cra://debug?findBarLook=drawn
+expect-log findBarLook drawn: panelShadow=0 layerShadow=1 corner=
+# ⌘← is its field's, to the start of the line, not the browser window's Go Back: the app's shortcut watch sees the
+# bar's panel, as when it was a window.
+cra://debug?key=%EF%9C%82,123,1048576&target=find
+wait 0.5
+cra://debug?findBarParts=home
+expect-log findBarParts home: count=1/3 .* caret=0\+0$
 cra://debug?key=%1B,53,0&target=find
 wait 0.5
 cra://debug?findBar=closed
@@ -76,6 +87,13 @@ cra://debug?folderPreviewRows=rows
 expect-log Cra folderPreview rows: rows=Fixture overview, Fixture mock$
 cra://debug?overlaysDrawn=folder
 expect-log overlays drawn folder: command=hidden find=hidden folder=drawn windows=0$
+# It looks as the browser's appearance is, as in its own window, whatever its space's window looks like.
+cra://action/appearanceDark
+cra://debug?folderPreviewOpen=dark
+expect-log folder preview tones dark: fill=dark text=light$
+cra://action/appearanceLight
+cra://debug?folderPreviewOpen=light
+expect-log folder preview tones light: fill=light text=dark$
 cra://debug?key=%EF%9C%80,126,0&target=folderPreview
 wait 0.5
 cra://debug?folderPreviewSelected=up

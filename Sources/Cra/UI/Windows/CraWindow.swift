@@ -470,11 +470,7 @@ final class CraWindow: NSWindow, FloatingLightsWindow, InWindowPanelHosting {
     }
 
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
-        if inWindowPanels.keepsKeys(from: responder) { return true }
-        let before = firstResponder
-        let made = super.makeFirstResponder(responder)
-        inWindowPanels.firstResponderChanged(from: before)
-        return made
+        inWindowPanels.makeFirstResponder(responder) { super.makeFirstResponder($0) }
     }
 
     override func becomeKey() {

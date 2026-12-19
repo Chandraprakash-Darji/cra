@@ -143,8 +143,8 @@ extension MainWindowController {
         // (#807): that closes it, however soon after ⌘T.
         let click = NSApp.currentEvent.map { [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains($0.type) && !commandPanel.owns($0) } ?? false
         let open = Date().timeIntervalSince(commandBarOpenedAt)
-        CraLog.note(String(format: "command bar lost the keys %.2f s after opening%@%@", open, click ? " to a click" : "",
-                           NSApp.isActive ? "" : ", Cra not active"))
+        CraLog.note(String(format: "command bar lost the keys %.2f s after opening%@%@ (key window: %@)", open, click ? " to a click" : "",
+                           NSApp.isActive ? "" : ", Cra not active", NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "none"))
         if CommandBarClosing.takesKeysBack(secondsOpen: open, byClick: click) {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.commandBar.isOpen else { return }

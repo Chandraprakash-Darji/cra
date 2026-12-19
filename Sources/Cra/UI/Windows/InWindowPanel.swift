@@ -22,7 +22,7 @@ class InWindowPanel: NSPanel {
     /// What had the browser window's keys before the panel took them, given back when it lets them go, as the browser
     /// window's own first responder came back when a key panel over it went.
     private weak var returnResponder: NSResponder?
-    /// Whether the panel had the keys when the browser window last said (CraWindow.syncInWindowPanelKeys).
+    /// Whether the panel had the keys when the browser window last said (InWindowPanelRoster.syncKeys).
     var hadKeys = false
 
     /// The overlay's content, wherever it is drawn.
@@ -47,7 +47,12 @@ class InWindowPanel: NSPanel {
             h.addSubview(c)
             contentHosted = true
         }
-        h.appearance = super.appearance
+        syncHostAppearance()
+        if appAppearance == nil {
+            appAppearance = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.syncHostAppearance() }
+            }
+        }
         h.alphaValue = super.alphaValue
         h.hasShadow = hostDrawsShadow
         if let (other, place) = next, let o = other.host, o.superview === contentRoot {
@@ -63,6 +68,17 @@ class InWindowPanel: NSPanel {
 
     /// Whether the panel's content is in its host, not in its own window.
     private var contentHosted = false
+
+    /// Follows the app's appearance for a panel that has none of its own.
+    private var appAppearance: NSKeyValueObservation?
+
+    /// The host takes the appearance the panel's own window had: its own, else the app's, never the browser window's
+    /// (a space's light or dark theme), which the panel was never under.
+    private func syncHostAppearance() {
+        guard let h = host else { return }
+        let a = super.appearance ?? NSApp.effectiveAppearance
+        if h.appearance !== a { h.appearance = a }
+    }
 
     /// The panel is a window of its own again, its content back in it (a browser window with a Peek over it, which is a
     /// window, adds its overlays as child windows so they stay over the Peek, #379). Taken in again later, it is drawn there again.
@@ -117,10 +133,14 @@ class InWindowPanel: NSPanel {
     func syncHost() {
         guard let window = hostWindow, let h = host, let root = window.contentView, h.superview === root else { return }
         let f = root.convert(window.convertFromScreen(super.frame), from: nil)
-        guard h.frame != f else { return }
+        // The content is the host's size, as a content view is its window's. Not by autoresizing: the content took the
+        // panel's size while the host was still empty, and growing the host to that size grew the content by as much.
+        let content = contentHosted ? h.subviews.first : nil
+        guard h.frame != f || content.map({ $0.frame != NSRect(origin: .zero, size: f.size) }) == true else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         h.frame = f
+        if let c = content, c.frame != h.bounds { c.frame = h.bounds }
         CATransaction.commit()
     }
 
@@ -240,7 +260,9 @@ class InWindowPanel: NSPanel {
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         guard hosted, let window = hostWindow else { return super.makeFirstResponder(responder) }
         if !ownsResponder(window.firstResponder) { returnResponder = window.firstResponder }
-        let made = window.makeFirstResponder(responder)
+        // nil (a field ending its edit) or the panel itself: the panel was its own first responder then, still key. Here
+        // its host is, which hands keys on to it.
+        let made = window.makeFirstResponder(responder == nil || responder === self ? host : responder)
         (window as? InWindowPanelHosting)?.inWindowPanels.syncKeys()
         return made
     }
@@ -277,7 +299,7 @@ class InWindowPanel: NSPanel {
         get { super.appearance }
         set {
             super.appearance = newValue
-            host?.appearance = newValue
+            syncHostAppearance()
         }
     }
 
@@ -320,6 +342,11 @@ final class InWindowPanelHost: NSView {
 
     override var isOpaque: Bool { false }
 
+    /// It stands in for its panel as first responder (InWindowPanel.makeFirstResponder(nil)); never a stop of the key
+    /// view loop.
+    override var acceptsFirstResponder: Bool { true }
+    override var canBecomeKeyView: Bool { false }
+
     /// Esc and keys nothing in the content used went to the panel, never to the browser window under it (whose Esc
     /// leaves full screen or the Library).
     override func cancelOperation(_ sender: Any?) {
@@ -330,6 +357,16 @@ final class InWindowPanelHost: NSView {
     override func keyDown(with event: NSEvent) {
         guard let panel else { return super.keyDown(with: event) }
         panel.keyDown(with: event)
+    }
+}
+
+extension NSEvent {
+    /// The window the event went to before overlays could be drawn in their browser window (#1927): the overlay's panel
+    /// when one drawn in the event's window has the keys (a key) or is under it (a press), else that window. Code that
+    /// tells a key typed in an overlay from one typed in the browser window (the app's shortcut watch) reads this.
+    @MainActor var overlayOrWindow: NSWindow? {
+        guard let w = window else { return nil }
+        return (w as? InWindowPanelHosting)?.inWindowPanels.panel(taking: self) ?? w
     }
 }
 
@@ -388,10 +425,30 @@ extension NSView {
         return true
     }
 
-    /// makeFirstResponder: the keys went from `before` into an overlay drawn here, which gives them back there when it goes.
-    func firstResponderChanged(from before: NSResponder?) {
+    /// How deep the window is in its own makeFirstResponder: AppKit's own calls inside one (a field's editor taken out,
+    /// the window then first responder) must go through, or it ends the edit again and again.
+    private var changing = 0
+
+    /// The window's makeFirstResponder (`change` is NSWindow's): an overlay drawn here may keep the keys (`keepsKeys`),
+    /// else the window changes its first responder and the overlays hear whether they took or lost the keys.
+    func makeFirstResponder(_ responder: NSResponder?, change: (NSResponder?) -> Bool) -> Bool {
+        if changing == 0, keepsKeys(from: responder) { return true }
+        let before = window.firstResponder
+        // Whose it was, read now: a field's editor is out of the window once its edit has ended.
+        let beforeIn = (before as? NSView)?.inWindowPanel
+        changing += 1
+        let made = change(responder)
+        changing -= 1
+        // Once, when AppKit is done: not for its steps in between (the window first responder while a field's editor goes).
+        if changing == 0 { firstResponderChanged(from: before, in: beforeIn) }
+        return made
+    }
+
+    /// The keys went from `before` (an overlay's, `beforeIn`, or the window's) into an overlay drawn here, which gives them
+    /// back there when it goes.
+    private func firstResponderChanged(from before: NSResponder?, in beforeIn: InWindowPanel?) {
         guard !isEmpty else { return }
-        if let panel = (window.firstResponder as? NSView)?.inWindowPanel, !panel.ownsResponder(before) { panel.keysCame(from: before) }
+        if let panel = (window.firstResponder as? NSView)?.inWindowPanel, panel !== beforeIn { panel.keysCame(from: before) }
         syncKeys()
     }
 
@@ -399,8 +456,11 @@ extension NSView {
     /// outside it. A panel with the keys kept them while the browser window's own first responder changed under it (a
     /// page focusing itself as it loads, the page a closing bar focuses): that view becomes where the keys go back to when
     /// the overlay goes. Only a press outside it takes them, as a click on the browser window took them from the panel.
+    /// The window's own letting go of a view (nil, or the window itself: a page released, an edit ended) keeps them as
+    /// well: it never touched the panel's window.
     func keepsKeys(from responder: NSResponder?) -> Bool {
-        guard !isEmpty, let view = responder as? NSView, view.window === window,
+        let view = responder as? NSView
+        guard !isEmpty, responder == nil || responder === window || view?.window === window,
               let panel = panels.allObjects.first(where: { $0.hosted && $0.isVisible && $0.ownsResponder(window.firstResponder) }),
               !panel.ownsResponder(view) else { return false }
         if let e = Self.debugCurrentEvent ?? NSApp.currentEvent, [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(e.type), e.window === window, !panel.owns(e) {

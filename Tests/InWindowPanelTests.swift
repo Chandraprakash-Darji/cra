@@ -22,11 +22,7 @@ enum InWindowPanelTests {
         }
 
         override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
-            if inWindowPanels.keepsKeys(from: responder) { return true }
-            let before = firstResponder
-            let made = super.makeFirstResponder(responder)
-            inWindowPanels.firstResponderChanged(from: before)
-            return made
+            inWindowPanels.makeFirstResponder(responder) { super.makeFirstResponder($0) }
         }
     }
 
@@ -70,6 +66,7 @@ enum InWindowPanelTests {
         NSApp.setActivationPolicy(.prohibited)
         drawnInTheWindow()
         showsAndHidesInPlace()
+        followsTheAppsAppearance()
         reorderingKeepsItUp()
         takesAndGivesBackTheKeys()
         pressesGoToTheOverlay()
@@ -110,10 +107,12 @@ enum InWindowPanelTests {
         expect(panel.content === content && content?.superview is InWindowPanelHost, "its content is drawn in the window")
         expect(panel.host?.superview === w.contentView, "over the window's content")
         expect(panel.host?.frame == NSRect(x: 250, y: 400, width: 300, height: 60), "where its frame is")
+        expect(content?.frame == NSRect(x: 0, y: 0, width: 300, height: 60), "its content the panel's size, as in its own window")
         expect(panel.parent === w, "it is the window's child")
         expect(panel.isVisible, "and shown, as a child ordered in with its window")
         panel.setFrame(NSRect(x: w.frame.minX + 100, y: w.frame.minY + 300, width: 320, height: 80), display: true)
         expect(panel.host?.frame == NSRect(x: 100, y: 300, width: 320, height: 80), "a new frame moves it in the window")
+        expect(content?.frame == NSRect(x: 0, y: 0, width: 320, height: 80), "and sizes its content")
         panel.setFrameOrigin(NSPoint(x: w.frame.minX + 120, y: w.frame.minY + 310))
         expect(panel.host?.frame.origin == NSPoint(x: 120, y: 310), "so does a new origin")
         panel.close()
@@ -138,6 +137,28 @@ enum InWindowPanelTests {
         w.orderFront(nil)
         panel.close()
         expect(panel.host?.superview == nil && !panel.hosted && panel.parent == nil, "closed, it leaves the window")
+        w.close()
+    }
+
+    /// A panel with no appearance of its own looks as the app does, as its own window did, never as the browser window
+    /// it is drawn in (a light space's window, the app dark: the folder preview stayed light).
+    @MainActor
+    private static func followsTheAppsAppearance() {
+        let before = NSApp.appearance
+        let (w, _) = browserWindow()
+        w.appearance = NSAppearance(named: .aqua)
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        let panel = Panel()
+        w.addChildWindow(panel, ordered: .above)
+        expect(panel.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua, "drawn in a light window, it is dark as the app is")
+        NSApp.appearance = NSAppearance(named: .aqua)
+        expect(panel.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua, "and turns light with the app")
+        w.appearance = NSAppearance(named: .darkAqua)
+        expect(panel.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua, "whatever the window's appearance")
+        panel.appearance = NSAppearance(named: .darkAqua)
+        expect(panel.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua, "its own appearance comes first")
+        NSApp.appearance = before
+        panel.close()
         w.close()
     }
 
@@ -189,6 +210,15 @@ enum InWindowPanelTests {
         _ = w.makeFirstResponder(other)
         expect(panel.isKeyWindow && w.firstResponder !== other && counter.resigned == 1,
                "a view of the window asking for the keys by itself (a page focusing as it loads) doesn't take them from it")
+        _ = w.makeFirstResponder(nil)
+        expect(panel.isKeyWindow && counter.resigned == 1, "nor does the window letting go of its own view (a page released, an edit ended)")
+        _ = w.makeFirstResponder(w)
+        expect(panel.isKeyWindow && counter.resigned == 1, "or making itself first responder")
+        _ = w.makeFirstResponder(other)
+        _ = panel.makeFirstResponder(nil)
+        expect(panel.isKeyWindow && panel.firstResponder === panel.host && counter.resigned == 1,
+               "the panel ending its own field's edit keeps the keys, as a panel that was its own first responder")
+        _ = panel.makeFirstResponder(panel.field)
         panel.orderOut(nil)
         expect(w.firstResponder === other && counter.resigned == 2, "going, it gives them to the view that asked meanwhile")
         panel.makeKeyAndOrderFront(nil)
@@ -230,8 +260,13 @@ enum InWindowPanelTests {
         let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber,
                                    context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0)!
         expect(w.inWindowPanels.panel(taking: key) === panel, "with the keys, a key is the overlay's")
+        let command = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: w.windowNumber,
+                                       context: nil, characters: "z", charactersIgnoringModifiers: "z", isARepeat: false, keyCode: 6)!
+        expect(command.window === w && command.overlayOrWindow === panel,
+               "and the app's shortcut watch sees the overlay's panel as its window, not the browser window's commands (⌘Z, ⌘←)")
         panel.orderOut(nil)
         expect(w.inWindowPanels.panel(taking: key) == nil, "gone, the keys are the window's again")
+        expect(command.overlayOrWindow === w, "and a ⌘ key is the browser window's")
         panel.close()
         w.close()
     }

@@ -330,6 +330,9 @@ extension AppDelegate {
         if let label = dict["toolbarSiteControls"] { CraLog.note(main.shell.toolbarSiteControlsReadout(label)); return true }
         // findBar=<label>[&window=<n>]: that browser window's find bar (debugWindow), else the one in use's.
         if let label = dict["findBar"] { CraLog.note(debugWindow(dict).debugFindBar(label)); return true }
+        // findBarPlace=<label>: the find bar over or under the Peek in front, whether its own window
+        // shows, and who has the window's keyboard.
+        if let label = dict["findBarPlace"] { CraLog.note(debugWindow(dict).debugFindBarPlace(label)); return true }
         // overlaysDrawn=<label> (#1927): "overlays drawn <label>: command=<…> find=<…> folder=<…> windows=<n>", where each
         // overlay of the window is (drawn: in the browser window, window: a window of its own on screen, hidden), and
         // how many overlay panels of Cra's are windows on screen.
@@ -343,8 +346,10 @@ extension AppDelegate {
                 ?? FolderPreviewController.shared.preview?.window as? InWindowPanel }
             let onScreen = Set((CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [])
                 .compactMap { $0[kCGWindowNumber as String] as? Int })
-            let windows = NSApp.windows.filter { $0 is InWindowPanel && onScreen.contains($0.windowNumber) }.count
-            CraLog.note("overlays drawn \(label): command=\(state(main.commandPanel)) find=\(state(main.findPanel)) "
+            let windows = NSApp.windows.filter { ($0 is InWindowPanel || $0 is FindBarPanel) && onScreen.contains($0.windowNumber) }.count
+            // The find bar is #2137's (FindBarPanel drawn through PeekInWindowHost), not an InWindowPanel.
+            let find = main.findPanel.map { !$0.isVisible ? "hidden" : $0.inWindowHost != nil ? "drawn" : "window" } ?? "hidden"
+            CraLog.note("overlays drawn \(label): command=\(state(main.commandPanel)) find=\(find) "
                 + "folder=\(state(folder)) windows=\(windows)")
             return true
         }
@@ -593,7 +598,9 @@ extension AppDelegate {
            let w = dict["target"] == "little" ? littleWindows.last?.window
                 : dict["target"] == "floating" ? main.floatingSidebar?.contentRoot?.window
                 : dict["target"] == "historyMenu" ? main.backForwardMenu.content?.window : main.window {
-            let point = NSPoint(x: g[0], y: w.frame.height - g[1])
+            // A Peek drawn in the browser window (PeekInWindow.swift) is clicked there, at the same point of its card.
+            let inCard = NSPoint(x: g[0], y: w.frame.height - g[1]), card = w, w = w.drawnIn
+            let point = w === card ? inCard : w.convertPoint(fromScreen: NSPoint(x: card.frame.minX + inCard.x, y: card.frame.minY + inCard.y))
             if let b = dict["button"], let button = ["back": MouseButtonSpaceSwitch.back, "forward": MouseButtonSpaceSwitch.forward][b] {
                 let taken = TestGesture.otherMouseUp(at: point, in: w).map { main.mouseButtonSwitchesSpace(button, $0) } ?? false
                 CraLog.note("mouse \(b) at \(Int(g[0])),\(Int(g[1])): \(taken ? "switched space" : "passed on")")
@@ -698,7 +705,7 @@ extension AppDelegate {
                 let little = dict["target"] == "little" ? littleWindows.last : nil
                 guard let page = little != nil ? little?.browser : main.currentBrowser else { NSLog("Cra TestGesture: no page"); return true }
                 // target=videoSpace: the page is full screen in its own Space (MainWindowController+VideoSpaces).
-                let w = little?.window ?? (dict["target"] == "videoSpace" ? main.videoSpaceWindows.values.first?.window : nil) ?? w
+                let w = little?.window?.drawnIn ?? (dict["target"] == "videoSpace" ? main.videoSpaceWindows.values.first?.window : nil) ?? w
                 // devtools=1: the page's DevTools frontend has the keyboard (docked in the card, or its window).
                 let devTools = page.devToolsWindow
                 let roots: [NSView] = dict["devtools"] == "1"

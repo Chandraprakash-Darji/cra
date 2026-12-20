@@ -1,3 +1,4 @@
+# promise: #1927
 # #1927: with the sidebar drawn in the browser window (CRA_FLAGS=sidebar=window) the command bar, the find bar and a
 # folder's preview are drawn in the browser window too, as Arc 1.178's are (EzraNz's window lists on #1927): no window of
 # theirs goes on screen, so none can join a Space or outlive its browser window. Each still works as before: the find bar

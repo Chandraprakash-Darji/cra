@@ -1,3 +1,4 @@
+# promise: #1927
 # #1927: by default (CRA_FLAGS sidebar=panels) the command bar, the find bar and a folder's preview are windows of their own,
 # as they were before the in-window drawing behind CRA_FLAGS=sidebar=window, and each works as before. The same steps as
 # overlays-drawn-in-window, so the two lanes are held to the same behaviour.

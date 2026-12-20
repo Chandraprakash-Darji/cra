@@ -99,6 +99,7 @@ enum InWindowPanelTests {
     /// Added to the browser window, the panel is never a window on screen: its content is drawn in the window, where its
     /// frame is, and it is the window's child as before.
     @MainActor
+    // promise: #1927
     private static func drawnInTheWindow() {
         let (w, _) = browserWindow()
         let panel = Panel()
@@ -190,6 +191,7 @@ enum InWindowPanelTests {
     /// The panel takes the keys as its own window took them, and gives them back to what had them when it goes, as the
     /// browser window's own first responder came back when a key panel over it went. Its delegate hears both.
     @MainActor
+    // promise: #1927
     private static func takesAndGivesBackTheKeys() {
         let (w, page) = browserWindow()
         let panel = Panel()
@@ -251,6 +253,7 @@ enum InWindowPanelTests {
     /// A press in the panel goes to it, past the browser window's own handling of presses; one beside it doesn't; one in
     /// a panel that ignores the mouse goes through it.
     @MainActor
+    // promise: #1927
     private static func pressesGoToTheOverlay() {
         let (w, _) = browserWindow()
         let panel = Panel()
@@ -349,6 +352,7 @@ enum InWindowPanelTests {
     /// back in its own window, so the ⌘T bar opened from the Peek stays over it (#379). Opened once the Peek is gone, it is
     /// drawn in the window again.
     @MainActor
+    // promise: #1927
     private static func windowsWhileAPeekIsOver() {
         let (w, page) = browserWindow()
         let panel = Panel()
